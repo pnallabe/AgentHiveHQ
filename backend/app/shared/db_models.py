@@ -883,3 +883,44 @@ class OutreachSuppression(Base):
     def __repr__(self) -> str:
         target = self.email or self.domain
         return f"<OutreachSuppression {target} reason={self.reason}>"
+
+
+# =============================================================================
+# AI sales agents — append-only action log + approval queue
+# -----------------------------------------------------------------------------
+# Every agent decision (reply classification, drafted reply, deck generation)
+# is one AgentAction row.  Drafts that would contact a prospect start as
+# ``pending_approval`` and only move forward via the approve/reject endpoints.
+# =============================================================================
+
+
+class AgentAction(Base):
+    """Audit record of one AI-agent action. Content fields are never edited;
+    only ``status`` / approval fields move forward."""
+
+    __tablename__ = "agent_actions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False, index=True,
+    )
+    agent: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True,
+        comment="outreach | scheduling | deck | conversion | social | research",
+    )
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    prospect_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="pending_approval", index=True,
+        comment="pending_approval | approved | rejected | auto | blocked",
+    )
+    input_payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    output_payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    model: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    guardrail_flags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    decided_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<AgentAction id={self.id} agent={self.agent} type={self.action_type} status={self.status}>"

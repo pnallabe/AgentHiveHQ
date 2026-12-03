@@ -20,6 +20,7 @@ import {
   ShieldAlert,
   TrendingUp,
   Building2,
+  Bot,
   Menu,
   X,
   Lock,
@@ -43,6 +44,7 @@ const NAV_ITEMS = [
   { href: "/analytics/risk",        label: "Risk",         Icon: ShieldAlert     },
   { href: "/analytics/projections", label: "Projections",  Icon: TrendingUp      },
   { href: "/analytics/corporate",   label: "Corporate",    Icon: Building2       },
+  { href: "/agents",               label: "AI Agents",    Icon: Bot             },
 ];
 
 // ---------------------------------------------------------------------------

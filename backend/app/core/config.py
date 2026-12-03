@@ -110,6 +110,13 @@ class Settings(BaseSettings):
         default="https://agenthivehq.com/signup",
         description="CTA link used in outreach copy (book-a-demo / sample audit package)",
     )
+    OUTREACH_POSTAL_ADDRESS: str = Field(
+        default="",
+        description=(
+            "Valid physical postal address printed in every outreach footer (CAN-SPAM "
+            "§5(a)(5)). Live sending is refused while this is blank."
+        ),
+    )
 
     # ── Security ─────────────────────────────────────────────────────────────
     SECRET_KEY: str = Field(

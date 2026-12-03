@@ -33,3 +33,4 @@ firebase-admin>=6.5.0                    # Firebase admin for role management
 pandas>=2.2.0                            # DataFrame operations in analytics module
 reportlab>=4.0.0                         # PDF export (WeasyPrint alternative; no system deps)
 faker>=24.0.0                            # Synthetic data generation (dev only)
+python-pptx>=1.0.2                       # Per-lead sales decks (agents module)

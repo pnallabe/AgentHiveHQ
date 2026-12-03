@@ -135,6 +135,7 @@ def create_app() -> FastAPI:
     from app.modules.tenants.api import router as tenants_router  # noqa: PLC0415
     from app.modules.sso.api import router as sso_router  # noqa: PLC0415
     from app.modules.outreach.api import router as outreach_router  # noqa: PLC0415
+    from app.modules.agents.api import router as agents_router  # noqa: PLC0415
 
     application.include_router(underwriting_router, prefix="/api/underwriting", tags=["Underwriting"])
     application.include_router(copilot_router, prefix="/api/copilot", tags=["Copilot"])
@@ -150,6 +151,7 @@ def create_app() -> FastAPI:
     application.include_router(tenants_router, prefix="/api/v1", tags=["Tenants"])
     application.include_router(sso_router, prefix="/api/v1", tags=["SSO"])
     application.include_router(outreach_router, prefix="/api/v1/outreach", tags=["Outreach"])
+    application.include_router(agents_router, prefix="/api/v1/agents", tags=["Agents"])
 
     return application
 
