@@ -65,4 +65,19 @@ async def create_tables() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        from sqlalchemy import text  # noqa: PLC0415
+
+        if settings.is_sqlite:
+            cols = {
+                row[1]
+                for row in (await conn.execute(text("PRAGMA table_info(decisions)"))).all()
+            }
+            for col in ("input_payload_hash", "prev_hash", "record_hash"):
+                if col not in cols:
+                    await conn.execute(text(f"ALTER TABLE decisions ADD COLUMN {col} VARCHAR(64)"))
+        else:
+            for col in ("input_payload_hash", "prev_hash", "record_hash"):
+                await conn.execute(
+                    text(f"ALTER TABLE decisions ADD COLUMN IF NOT EXISTS {col} VARCHAR(64)")
+                )
         logger.info("Tables synchronised", extra={"url": settings.DATABASE_URL})
