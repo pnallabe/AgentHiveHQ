@@ -82,7 +82,7 @@ export function Footer() {
 						reserved.
 					</p>
 					<p className="font-mono text-[10px] text-zinc-700 uppercase tracking-widest">
-						FCRA · SR 11-7 · SOC 2 Aligned
+						FCRA · ECOA · SR 11-7 Aligned
 					</p>
 				</div>
 			</div>

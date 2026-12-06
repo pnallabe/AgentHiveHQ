@@ -16,12 +16,15 @@ from pydantic import BaseModel, Field
 
 from app.core.dependencies import require_firebase_user
 from app.core.logging import get_logger
+from app.core.rate_limit import rate_limit
 from app.modules.copilot.service import CopilotService
 from app.modules.underwriting.schemas import ProblemDetail
 
 logger = get_logger(__name__)
 router = APIRouter()
 _service = CopilotService()
+# Each call is a paid LLM request — cap per client IP.
+_copilot_limit = rate_limit(30, 60, "copilot")
 
 
 # ── Request / Response schemas ────────────────────────────────────────────────
@@ -67,6 +70,7 @@ async def explain_decision(
     request: Request,
     payload: CopilotRequest,
     _user: dict = Depends(require_firebase_user),
+    _rl: None = Depends(_copilot_limit),
 ) -> CopilotResponseSchema:
     try:
         result = await _service.explain(

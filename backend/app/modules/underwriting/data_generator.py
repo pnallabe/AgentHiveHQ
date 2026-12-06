@@ -77,6 +77,12 @@ def generate(n: int = _DEFAULT_N, seed: int = _SEED) -> pd.DataFrame:
         for i in range(n)
     ]
 
+    # ── Cash-flow / open-banking features ─────────────────────────────────────
+    income_stability = np.clip(rng.beta(a=5.0, b=2.0, size=n), 0.1, 1.0).round(3)
+    nsf_count = rng.poisson(lam=0.5, size=n).astype(int)
+    nsf_count = np.clip(nsf_count, 0, 10)
+    payment_consistency = np.clip(rng.beta(a=6.0, b=1.5, size=n), 0.2, 1.0).round(3)
+
     # ── Build approval labels ─────────────────────────────────────────────────
     # Compute intermediate feature vectors needed for label generation.
     housing_enc     = np.where(housing_choices == "own", 2,
@@ -94,12 +100,15 @@ def generate(n: int = _DEFAULT_N, seed: int = _SEED) -> pd.DataFrame:
 
     # Intercept calibrated to yield ~68% approval before jitter.
     log_odds = (
-        -1.5
-        + 3.5  * score_scaled        # Credit score is strongest predictor
-        + 2.0  * income_scaled        # Income second
-        + 1.0  * employ_scaled        # Employment stability
-        + 0.5  * housing_scaled       # Housing type
-        + (-2.5) * thin_file_flag     # Thin-file penalty
+        -2.2
+        + 3.2  * score_scaled         # Credit score
+        + 1.8  * income_scaled        # Income
+        + 0.9  * employ_scaled        # Employment stability
+        + 0.4  * housing_scaled       # Housing type
+        + (-2.2) * thin_file_flag     # Thin-file penalty
+        + 1.2  * income_stability     # Cash-flow income regularity
+        + (-0.45) * nsf_count         # NSF/overdraft penalty
+        + 1.1  * payment_consistency  # Recurring payment consistency
     )
 
     # Tiny jitter preserves AUC while adding realistic variance.
@@ -120,7 +129,10 @@ def generate(n: int = _DEFAULT_N, seed: int = _SEED) -> pd.DataFrame:
         "income":            incomes,
         "employment_length": employment,
         "housing_status":    housing_choices,
-        "credit_score":      credit_scores_nullable,
+        "credit_score":      pd.array(credit_scores_nullable, dtype="Int64"),
+        "income_stability_score": income_stability,
+        "nsf_count_90d":     nsf_count,
+        "payment_consistency_ratio": payment_consistency,
         "approved":          approved,
     })
 

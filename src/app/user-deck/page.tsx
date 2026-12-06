@@ -23,7 +23,7 @@ export default function UserDeckPage() {
   return (
     <DeckLayout
       slides={SLIDES}
-      title="ILOL — Customer Deck"
+      title="AgentHive — Governance-Native Credit Decisioning"
       accentColor="blue"
       backHref="/"
     />

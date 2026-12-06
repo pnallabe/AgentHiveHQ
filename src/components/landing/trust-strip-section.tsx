@@ -4,30 +4,28 @@ import { motion, useReducedMotion } from "framer-motion";
 import { staggerChildren, fadeInUp, defaultViewport } from "@/lib/animations";
 
 // ── Stats that demonstrate production credibility ────────────────────────────
-// These are DESIGN TARGETS / demo-environment figures, not measured production
-// SLAs. The section header labels them as such to stay honest with technical
-// buyers who inspect the numbers.
+// Verifiable product facts only; no unmeasured performance or volume claims.
 
 const STATS = [
 	{
-		value: "$2.4B+",
-		label: "Credit volume evaluated",
-		sub: "demo dataset, cumulative",
+		value: "4",
+		label: "Adverse-action reasons",
+		sub: "max per decision, SHAP-derived",
 	},
 	{
-		value: "340ms",
-		label: "Median decision latency",
-		sub: "demo environment, P99 < 500ms",
+		value: "ECOA · FCRA",
+		label: "Reason-code mapping",
+		sub: "Reg B / FCRA §615 aligned",
 	},
 	{
-		value: "99.9%",
-		label: "Uptime target",
-		sub: "SLA on paid plans",
+		value: "SR 11-7",
+		label: "Exam-package export",
+		sub: "model, data and control evidence",
 	},
 	{
-		value: "0",
-		label: "Active bias flags",
-		sub: "continuous adverse-impact monitoring",
+		value: "SHA-256",
+		label: "Audit export digest",
+		sub: "tamper-evident decision chain",
 	},
 ];
 
@@ -38,12 +36,12 @@ export function TrustStripSection() {
 
 	return (
 		<section
-			aria-label="Platform performance statistics"
+			aria-label="Platform capabilities"
 			className="border-b border-surface-border bg-surface-raised py-12"
 		>
 			<div className="mx-auto max-w-6xl px-4 sm:px-6">
 				<p className="mb-6 font-mono text-[10px] uppercase tracking-widest text-zinc-600">
-					Design targets — demo environment
+					Product capabilities
 				</p>
 				<motion.div
 					className="grid grid-cols-2 gap-6 md:grid-cols-4"

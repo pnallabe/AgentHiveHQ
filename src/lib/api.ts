@@ -234,6 +234,28 @@ export const apiClient = {
     biasReport(): Promise<BiasReport> {
       return apiFetch<BiasReport>("/api/governance/bias-report");
     },
+
+    examPackage(limit = 500): Promise<Record<string, unknown>> {
+      return apiFetch<Record<string, unknown>>(
+        `/api/governance/exam-package?limit=${limit}`
+      );
+    },
+
+    readiness(): Promise<{
+      score: number;
+      framework: string;
+      total_decisions_90d: number;
+      adverse_impact_ratio: number | null;
+      checks: { control: string; passed: boolean; weight: number }[];
+    }> {
+      return apiFetch("/api/governance/readiness");
+    },
+
+    auditExport(limit = 500): Promise<Record<string, unknown>> {
+      return apiFetch<Record<string, unknown>>(
+        `/api/v1/tenants/me/audit-export?limit=${limit}`
+      );
+    },
   },
 
   integrations: {

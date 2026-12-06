@@ -14,7 +14,7 @@ from typing import Any, Optional
 from sqlalchemy import case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.shared.db_models import DecisionRecord
+from app.shared.db_models import AuditLog, DecisionRecord
 from app.shared import loan_portfolio
 
 logger = logging.getLogger(__name__)
@@ -83,20 +83,29 @@ class GovernanceDashboardService:
         approval_rate = round(approved / total, 4) if total else 0.0
 
         # ── Average credit limit (approved only) ──────────────────────────────
-        avg_limit_stmt = select(func.avg(DecisionRecord.credit_limit)).select_from(
-            base.where(
-                DecisionRecord.decision == "approve",
-                DecisionRecord.credit_limit.is_not(None),
-            ).subquery()
+        # NOTE: aggregate directly over DecisionRecord with the same filters.
+        # Selecting avg(col) FROM (subquery of base) cross-joins the raw table
+        # with the subquery and silently averages over every tenant's rows.
+        scope_conds = [DecisionRecord.demo_mode == False]  # noqa: E712
+        scope_conds.append(
+            DecisionRecord.tenant_id == tenant_id if tenant_id is not None
+            else DecisionRecord.tenant_id.is_(None)
+        )
+        if cutoff:
+            scope_conds.append(DecisionRecord.created_at >= cutoff)
+
+        avg_limit_stmt = select(func.avg(DecisionRecord.credit_limit)).where(
+            *scope_conds,
+            DecisionRecord.decision == "approve",
+            DecisionRecord.credit_limit.is_not(None),
         )
         avg_credit_limit = float((await db.execute(avg_limit_stmt)).scalar_one() or 0.0)
 
         # ── Average APR (approved only) ────────────────────────────────────────
-        avg_apr_stmt = select(func.avg(DecisionRecord.apr)).select_from(
-            base.where(
-                DecisionRecord.decision == "approve",
-                DecisionRecord.apr.is_not(None),
-            ).subquery()
+        avg_apr_stmt = select(func.avg(DecisionRecord.apr)).where(
+            *scope_conds,
+            DecisionRecord.decision == "approve",
+            DecisionRecord.apr.is_not(None),
         )
         avg_apr = float((await db.execute(avg_apr_stmt)).scalar_one() or 0.0)
 
@@ -135,13 +144,6 @@ class GovernanceDashboardService:
 
         # ── Top reason codes (from JSON array column) ─────────────────────────
         # Load records and aggregate in Python (avoids JSON-path dialect differences).
-        records_stmt = (
-            select(DecisionRecord.reason_codes, DecisionRecord.decision)
-            .where(DecisionRecord.demo_mode == False)  # noqa: E712
-        )
-        if cutoff:
-            records_stmt = records_stmt.where(DecisionRecord.created_at >= cutoff)
-        records_result = await db.execute(records_stmt)
         code_counts: dict[str, int] = {}
         rules_counts: dict[str, int] = {}
 
@@ -294,8 +296,10 @@ class GovernanceDashboardService:
         }
 
         rates = [v["rate"] for v in income_band_analysis.values() if v["total"] > 0]
-        if len(rates) < 2:
-            # Insufficient data — return safe defaults.
+        sufficient_data = len(rates) >= 2
+        if not sufficient_data:
+            # Not enough bands populated to compute a ratio. Report neutral values
+            # but flag it explicitly so consumers never read this as "passed".
             adverse_impact_ratio = 1.0
             disparate_impact_flag = False
         else:
@@ -304,12 +308,61 @@ class GovernanceDashboardService:
             adverse_impact_ratio = round(lowest / highest, 4) if highest > 0 else 1.0
             disparate_impact_flag = adverse_impact_ratio < 0.80
 
+        # ── BISG demographic proxy parity (four-fifths rule) ──────────────────
+        bisg_stmt = (
+            select(AuditLog.metadata_, DecisionRecord.decision)
+            .join(DecisionRecord, AuditLog.decision_id == DecisionRecord.id)
+            .where(DecisionRecord.demo_mode == False)  # noqa: E712
+        )
+        bisg_stmt = self._scope_tenant(bisg_stmt, tenant_id)
+        bisg_rows = (await db.execute(bisg_stmt)).all()
+
+        bisg_groups: dict[str, dict[str, int]] = {}
+        for meta, dec in bisg_rows:
+            group = meta.get("bisg_proxy_group") if isinstance(meta, dict) else None
+            if not group:
+                continue
+            bucket = bisg_groups.setdefault(group, {"total": 0, "approved": 0})
+            bucket["total"] += 1
+            if dec == "approve":
+                bucket["approved"] += 1
+
+        bisg_group_analysis = {
+            g: {
+                "total": v["total"],
+                "approved": v["approved"],
+                "rate": round(v["approved"] / v["total"], 4) if v["total"] > 0 else 0.0,
+            }
+            for g, v in bisg_groups.items()
+        }
+        bisg_rates = [v["rate"] for v in bisg_group_analysis.values() if v["total"] > 0]
+        bisg_sufficient = len(bisg_rates) >= 2
+        if bisg_sufficient:
+            b_low, b_high = min(bisg_rates), max(bisg_rates)
+            bisg_air = round(b_low / b_high, 4) if b_high > 0 else 1.0
+            bisg_flag = bisg_air < 0.80
+        else:
+            bisg_air = None
+            bisg_flag = False
+
         return {
             "disclaimer":              _DISCLAIMER,
             "income_band_analysis":    income_band_analysis,
             "adverse_impact_ratio":    adverse_impact_ratio,
             "disparate_impact_flag":   disparate_impact_flag,
             "disparate_impact_threshold": 0.80,
+            "sufficient_data":         sufficient_data,
+            "bisg_proxy_analysis": {
+                "groups": bisg_group_analysis,
+                "adverse_impact_ratio": bisg_air,
+                "disparate_impact_flag": bisg_flag,
+                "sufficient_data": bisg_sufficient,
+            },
+            "analysis_note": (
+                None if sufficient_data else
+                "Insufficient data: fewer than two income bands have decisions. "
+                "Adverse impact ratio is not computed."
+            ),
         }
 
     # ── Helpers ───────────────────────────────────────────────────────────────
@@ -330,14 +383,3 @@ class GovernanceDashboardService:
             "portfolio_benchmarks":      None,
             "trend":                     [],
         }
-
-    @staticmethod
-    def _scope_tenant(stmt, tenant_id: Optional[str]):
-        """Scope a query statement to the given tenant ID.
-
-        If ``tenant_id`` is None, scopes to untenanted (sandbox) records only.
-        """
-        if tenant_id is not None:
-            return stmt.where(DecisionRecord.tenant_id == tenant_id)
-        else:
-            return stmt.where(DecisionRecord.tenant_id.is_(None))

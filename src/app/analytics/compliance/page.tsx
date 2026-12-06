@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { authFetch as fetch } from "@/lib/auth-fetch";
 import {
   LineChart,
   Line,
@@ -132,7 +133,8 @@ interface ComplianceDashboardData {
 // Constants
 // ---------------------------------------------------------------------------
 
-const BACKEND_BASE = process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
+const BACKEND_BASE =
+  process.env.NEXT_PUBLIC_API_URL ?? process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
 const REFRESH_INTERVAL = 30_000; // 30 seconds
 
 const DIMENSION_LABELS: Record<string, string> = {
@@ -234,7 +236,7 @@ async function fetchEvents(resultFilter?: string): Promise<ComplianceEvent[]> {
 
 async function fetchHorizon(): Promise<RegulatoryHorizonItem[]> {
   try {
-    const res = await fetch(`${BACKEND_BASE}/api/analytics/regulatory-horizon`);
+    const res = await fetch(`${BACKEND_BASE}/api/analytics/compliance/regulatory-horizon`);
     if (!res.ok) return [];
     const data = await res.json();
     return data.items ?? [];

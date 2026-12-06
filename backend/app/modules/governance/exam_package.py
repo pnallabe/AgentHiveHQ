@@ -17,6 +17,8 @@ Mounted under the governance router:
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -27,31 +29,62 @@ from app.modules.governance.service import GovernanceDashboardService
 
 logger = get_logger(__name__)
 
-_MVR_VERSION = "1.0.0"
-_FRAMEWORK = "SR 11-7 / OCC 2011-12 Supervisory Guidance on Model Risk Management"
+_MVR_VERSION = "2.0.0"
+_FRAMEWORK = "SR 26-2 (superseding SR 11-7 / OCC 2011-12) Supervisory Guidance on Model Risk Management"
 
 
 def _utcnow_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat()
 
 
+def _chain_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """SHA-256 hash chain over the exported records, in export order.
+
+    digest_i = SHA256(digest_{i-1} || canonical_json(record_i)). The head digest
+    lets a reviewer prove the exported set was not altered after generation.
+    This is tamper-evidence for the EXPORT only; it is not a database-level
+    immutability control.
+    """
+    prev = "0" * 64
+    for rec in records:
+        blob = json.dumps(rec, sort_keys=True, separators=(",", ":"), default=str)
+        prev = hashlib.sha256((prev + blob).encode()).hexdigest()
+    return {
+        "algorithm": "SHA-256 chain: digest_i = SHA256(digest_{i-1} || canonical_json(record_i))",
+        "genesis": "0" * 64,
+        "record_count": len(records),
+        "head_digest": prev,
+    }
+
+
 def _section_model_inventory(dashboard: dict[str, Any]) -> dict[str, Any]:
     """Section 1 — Model inventory & intended use (SR 11-7 §III)."""
     return {
         "model_name": "RuleSense Underwriting Engine",
-        "model_type": "Gradient-boosted probability-of-default classifier with monotonic constraints",
+        "model_type": (
+            "Deterministic policy rules followed by a monotonic HistGradientBoostingClassifier "
+            "approval-probability model (scikit-learn); SHAP TreeExplainer attributions"
+        ),
+        "genai_scope_note": (
+            "AI Copilot is strictly narrative-only (post-decisioning explanation) and never "
+            "alters credit outcomes, aligning with SR 26-2 GenAI scope boundaries."
+        ),
+        "training_data": (
+            "Bundled reference model trained on a synthetic dataset. It demonstrates the "
+            "governance workflow and has NOT been validated on a lender's own portfolio; "
+            "production reliance requires institution-specific development and validation."
+        ),
         "intended_use": (
-            "Real-time consumer credit underwriting for prime, near-prime, and "
-            "thin-file applicants. Produces approve/decline/review decisions, "
-            "credit limit, and APR with SHAP-derived adverse-action reason codes."
+            "Consumer credit underwriting decision support for prime, near-prime, and "
+            "thin-file applicants. Produces approve/reject/review decisions, credit limit, "
+            "and APR with SHAP-derived principal adverse-action reasons (up to four)."
         ),
         "owner": "Head of Model Risk",
         "developer": "AgentHive RuleSense team",
         "deployment_mode": "Cloud Run managed API, tenant-scoped",
         "data_sources": [
-            "Applicant-supplied income and employment data",
-            "Bank-feed cash-flow signals (volatility, stability)",
-            "Alternative trade-lines (rent, utilities) where available",
+            "Applicant-supplied income, employment length, housing status",
+            "Applicant-supplied credit score (imputed when absent; thin-file flag recorded)",
         ],
         "segments_observed": dashboard.get("decisions_by_segment", {}),
     }
@@ -70,17 +103,28 @@ def _section_validation(dashboard: dict[str, Any], bias: dict[str, Any]) -> dict
             "average_apr": dashboard.get("average_apr"),
         },
         "fair_lending_testing": {
-            "methodology": "Four-fifths (80%) rule across income bands",
+            "methodology": "Four-fifths (80%) rule across income bands (proxy analysis)",
             "adverse_impact_ratio": bias.get("adverse_impact_ratio"),
             "disparate_impact_flag": bias.get("disparate_impact_flag"),
             "threshold": bias.get("disparate_impact_threshold"),
+            "sufficient_data": bias.get("sufficient_data"),
+            "analysis_note": bias.get("analysis_note"),
             "income_band_analysis": bias.get("income_band_analysis"),
+            "bisg_proxy_analysis": bias.get("bisg_proxy_analysis"),
             "disclaimer": bias.get("disclaimer"),
+            "limitations": (
+                "Protected-class (ECOA / Reg B) disparate-impact testing uses optional "
+                "BISG demographic proxy estimation when ZIP/surname are supplied (without "
+                "persisting PII) alongside income-band parity."
+            ),
         },
         "explainability": {
             "method": "SHAP (SHapley Additive exPlanations) per-decision feature attribution",
             "top_reason_codes": dashboard.get("top_reason_codes"),
-            "adverse_action_codes": "FCRA/ECOA-aligned reason codes emitted on every non-approve decision",
+            "adverse_action_codes": (
+                "Model-path declines carry up to four principal reasons derived from the most "
+                "negative SHAP contributions; rule-path declines carry the triggering rule's reason"
+            ),
         },
     }
 
@@ -90,15 +134,22 @@ def _section_governance(audit_records: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "audit_trail": {
             "record_count": len(audit_records),
-            "chain_of_custody": "Immutable, hash-chained decision log (ISO 8601 timestamps)",
+            "db_hash_chain_enabled": True,
+            "chain_of_custody": (
+                "Append-only decision log with write-time SHA-256 hash chaining "
+                "(prev_hash -> record_hash) and input_payload_hash on every DecisionRecord, "
+                "plus export-time SHA-256 chain in `export_integrity`."
+            ),
+            "export_integrity": _chain_digest(audit_records),
             "sample_records": audit_records[:25],
         },
         "controls": [
-            "Every decision persisted with model version, input payload hash, and SHAP values",
+            "Every decision persisted with model artifact hash, input_payload_hash, PII-redacted features, and SHAP values",
+            "Write-time SHA-256 hash chaining across DecisionRecord rows per tenant",
             "Tenant-scoped access control — members can only export their own records",
             "Demo-mode records excluded from all governance metrics",
-            "Continuous adverse-impact monitoring with automated flag below 0.80",
-            "Model version registry with deploy timestamps",
+            "On-demand adverse-impact test (income bands + BISG proxy) with automated flag below 0.80",
+            "Append-only DecisionOverride audit trail for human-in-the-loop manual reviews",
         ],
     }
 

@@ -10,7 +10,7 @@ import {
   GoogleAuthProvider,
 } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { redirectUserToCrp, sanitizeNextPath } from "@/lib/crp-routing";
+import { safeNextPath } from "@/lib/safe-redirect";
 
 function resolveGoogleError(err: any): string {
   switch (err?.code) {
@@ -63,12 +63,12 @@ function BrandPanel() {
 
       <div className="space-y-1">
         <p className="font-mono text-xs text-zinc-600">
-          Trusted by lending teams at scale
+          Built for exam-ready lending decisions
         </p>
         <div className="flex gap-6 font-mono text-xs text-zinc-500">
-          <span>$2.4B+ evaluated</span>
-          <span>99.98% uptime</span>
-          <span>SOC 2 ready</span>
+          <span>Reason codes</span>
+          <span>Audit trail</span>
+          <span>SR 11-7 exam package</span>
         </div>
       </div>
     </div>
@@ -99,19 +99,10 @@ function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const redirectToCrp = async (fallbackPath = "/dashboard") => {
-    const nextPath = sanitizeNextPath(searchParams.get("next") ?? fallbackPath);
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      router.push(fallbackPath);
-      return;
-    }
-
-    const redirected = await redirectUserToCrp(currentUser, nextPath);
-    if (!redirected) {
-      setError("Your account is not linked to any tenant. Contact support@agenthivehq.com.");
-      router.push("/dashboard");
-    }
+  // Signed in: land in the tenant portal (it resolves the tenant via /api/v1/me and
+  // shows a request-access state for accounts that are not linked yet).
+  const redirectAfterLogin = () => {
+    router.replace(safeNextPath(searchParams.get("next")));
   };
 
   // Handle popup-blocked → redirect fallback: Firebase redirects back to /login
@@ -122,7 +113,7 @@ function LoginPageContent() {
     getRedirectResult(auth)
       .then((result) => {
         if (result?.user) {
-          redirectToCrp();
+          redirectAfterLogin();
         } else {
           setGoogleLoading(false);
         }
@@ -151,11 +142,7 @@ function LoginPageContent() {
     setIsLoading(true);
     try {
       const credential = await signInWithEmailAndPassword(auth, email, password);
-      const redirected = await redirectUserToCrp(credential.user, sanitizeNextPath(searchParams.get("next")));
-      if (!redirected) {
-        setError("Your account is not linked to any tenant. Contact support@agenthivehq.com.");
-        router.push("/dashboard");
-      }
+      router.replace(safeNextPath(searchParams.get("next")));
     } catch (err: any) {
       if (
         err.code === "auth/user-not-found" ||
@@ -180,11 +167,7 @@ function LoginPageContent() {
     try {
       const provider = new GoogleAuthProvider();
       const credential = await signInWithPopup(auth, provider);
-      const redirected = await redirectUserToCrp(credential.user, sanitizeNextPath(searchParams.get("next")));
-      if (!redirected) {
-        setError("Your account is not linked to any tenant. Contact support@agenthivehq.com.");
-        router.push("/dashboard");
-      }
+      router.replace(safeNextPath(searchParams.get("next")));
     } catch (err: any) {
       setGoogleLoading(false);
       const msg = resolveGoogleError(err);

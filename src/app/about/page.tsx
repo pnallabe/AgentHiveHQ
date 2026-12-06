@@ -10,8 +10,8 @@ export const metadata = {
 };
 
 const STATS = [
-  { label: "Credit Volume Evaluated (demo)", value: "$2.4B+" },
-  { label: "Median Decision Latency (demo)", value: "340ms" },
+  { label: "Adverse-Action Reasons per Decision", value: "Up to 4" },
+  { label: "Frameworks Mapped", value: "ECOA · FCRA · SR 11-7" },
   { label: "Thin-File Approval Lift (target)", value: "+18%" },
   { label: "Audit Trail Coverage", value: "100%" },
 ];

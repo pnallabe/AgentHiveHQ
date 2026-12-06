@@ -26,17 +26,26 @@ CONFIG: dict[str, Any] = {
         (100_000, 2),  # 50–100k → band 2
         (float("inf"), 3),  # 100k+ → band 3
     ],
+    "default_income_stability": 0.75,
+    "default_nsf_count_90d": 0,
+    "default_payment_consistency": 0.85,
 }
 
 # ── Feature list (must match model training column order) ────────────────────
 FEATURES: list[str] = [
-    "income_log",           # log1p(income)          — handles right-skew
-    "employment_length",    # years of continuous employment
-    "housing_encoded",      # ordinal: own>mortgage>rent
-    "credit_score_imputed", # raw score, or CONFIG default for thin-file
-    "thin_file_flag",       # 1 when credit_score was absent
-    "income_band",          # coarse income bucket 0–3
+    "income_log",                # log1p(income)          — handles right-skew (+1 monotonic)
+    "employment_length",         # years of continuous employment (+1 monotonic)
+    "housing_encoded",           # ordinal: own>mortgage>rent (+1 monotonic)
+    "credit_score_imputed",      # raw score, or CONFIG default for thin-file (+1 monotonic)
+    "thin_file_flag",            # 1 when credit_score was absent (-1 monotonic)
+    "income_band",               # coarse income bucket 0–3 (+1 monotonic)
+    "income_stability_score",    # cash-flow deposit regularity [0,1] (+1 monotonic)
+    "nsf_count_90d",             # 90-day NSF/overdraft count (-1 monotonic)
+    "payment_consistency_ratio", # recurring bill/rent on-time ratio [0,1] (+1 monotonic)
 ]
+
+# Monotonic constraints aligned 1:1 with FEATURES (+1 = non-decreasing, -1 = non-increasing)
+MONOTONIC_CONSTRAINTS: list[int] = [1, 1, 1, 1, -1, 1, 1, -1, 1]
 
 # NOTE: transform() also returns "income_raw" for use by the rules engine.
 # Do NOT include it in FEATURES — it should not be passed to the ML model.
@@ -87,6 +96,19 @@ def transform(raw: dict[str, Any]) -> dict[str, float]:
 
     income_band = _compute_income_band(income)
 
+    raw_stability = raw.get("income_stability_score")
+    income_stability_score = float(
+        raw_stability if raw_stability is not None else CONFIG["default_income_stability"]
+    )
+    raw_nsf = raw.get("nsf_count_90d")
+    nsf_count_90d = float(
+        raw_nsf if raw_nsf is not None else CONFIG["default_nsf_count_90d"]
+    )
+    raw_payment = raw.get("payment_consistency_ratio")
+    payment_consistency_ratio = float(
+        raw_payment if raw_payment is not None else CONFIG["default_payment_consistency"]
+    )
+
     return {
         "income_log": income_log,
         "income_raw": income,          # Used by rules engine — NOT by ML model
@@ -95,6 +117,9 @@ def transform(raw: dict[str, Any]) -> dict[str, float]:
         "credit_score_imputed": credit_score_imputed,
         "thin_file_flag": thin_file_flag,
         "income_band": float(income_band),
+        "income_stability_score": income_stability_score,
+        "nsf_count_90d": nsf_count_90d,
+        "payment_consistency_ratio": payment_consistency_ratio,
     }
 
 

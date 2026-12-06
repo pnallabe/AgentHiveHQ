@@ -104,6 +104,7 @@ def _tokens_for(prospect: OutreachProspect, message_id: str) -> dict[str, str]:
         "sender_name": settings.OUTREACH_FROM_NAME,
         "sender_email": settings.OUTREACH_FROM_EMAIL or settings.SMTP_USERNAME,
         "booking_url": settings.OUTREACH_BOOKING_URL,
+        "postal_address": settings.OUTREACH_POSTAL_ADDRESS.strip(),
         "unsubscribe_url": unsubscribe_url_for(prospect.email),
         "pixel_url": f"{base}/api/v1/outreach/t/{message_id}.gif",
     }
@@ -113,7 +114,15 @@ def _tokens_for(prospect: OutreachProspect, message_id: str) -> dict[str, str]:
 async def run_sequencer(db, *, limit: Optional[int] = None) -> dict:
     """Process all due enrollments. Returns a run summary dict."""
     now = datetime.now(tz=timezone.utc)
-    dry_run = not settings.OUTREACH_SEND_ENABLED
+    send_enabled = settings.OUTREACH_SEND_ENABLED
+    if send_enabled and not settings.OUTREACH_POSTAL_ADDRESS.strip():
+        # CAN-SPAM §5(a)(5): commercial email must carry a valid physical postal address.
+        logger.error(
+            "OUTREACH_SEND_ENABLED is true but OUTREACH_POSTAL_ADDRESS is empty - "
+            "forcing dry run"
+        )
+        send_enabled = False
+    dry_run = not send_enabled
     daily_cap = limit or settings.OUTREACH_DAILY_LIMIT
 
     result = {

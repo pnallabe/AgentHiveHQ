@@ -52,6 +52,36 @@ class UnderwritingRequest(BaseModel):
         default=False,
         description="When true, returns pre-computed demo responses; still writes to DB",
     )
+    # ── Optional cash-flow / open-banking features (income-first underwriting) ──
+    income_stability_score: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Cash-flow income consistency score in [0, 1]; defaults to 0.75 when omitted",
+    )
+    nsf_count_90d: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=50,
+        description="Number of NSF / overdraft events in the last 90 days; defaults to 0",
+    )
+    payment_consistency_ratio: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="On-time recurring payment ratio in [0, 1]; defaults to 0.85",
+    )
+    # ── Optional BISG fair-lending proxy fields (never persisted in raw payload) ──
+    zip_code: Optional[str] = Field(
+        default=None,
+        max_length=10,
+        description="5-digit ZIP code for BISG fair-lending proxy monitoring (not persisted as PII)",
+    )
+    last_name: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Applicant surname for BISG fair-lending proxy monitoring (never persisted)",
+    )
 
 
 # ── Nested response sub-models ────────────────────────────────────────────────
@@ -148,6 +178,39 @@ class PaginatedDecisions(BaseModel):
     total: int
     page: int
     pages: int
+
+
+class DecisionOverrideRequest(BaseModel):
+    """Human-in-the-loop override request for a decision."""
+
+    override_decision: Literal["approve", "reject"] = Field(
+        ...,
+        description="Final human underwriting decision",
+    )
+    reason_code: str = Field(
+        ...,
+        min_length=2,
+        max_length=64,
+        description="Structured reason code for the override",
+    )
+    rationale: str = Field(
+        ...,
+        min_length=5,
+        max_length=1000,
+        description="Detailed underwriter rationale recorded in the immutable audit log",
+    )
+
+
+class DecisionOverrideResponse(BaseModel):
+    """Response returned after persisting a human override."""
+
+    override_id: str
+    decision_id: str
+    original_decision: str
+    override_decision: str
+    reason_code: str
+    actor: str
+    created_at: str
 
 
 # ── RFC 7807 error ────────────────────────────────────────────────────────────

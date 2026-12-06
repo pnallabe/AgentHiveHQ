@@ -38,30 +38,30 @@ export function UserCover() {
         <motion.div variants={fadeUp} className="mb-6">
           <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-brand-500/30 bg-brand-500/8 text-brand-300 text-xs font-semibold uppercase tracking-widest">
             <span className="w-1.5 h-1.5 rounded-full bg-brand-400 animate-pulse" />
-            Integrated Lending Operating Layer
+            AgentHive · Governance-Native Credit Decisioning
           </span>
         </motion.div>
 
         <motion.h1
           variants={fadeUp}
-          className="font-heading font-bold text-6xl md:text-7xl lg:text-8xl leading-[0.95] tracking-tight mb-6"
+          className="font-heading font-bold text-5xl md:text-6xl lg:text-7xl leading-[0.98] tracking-tight mb-6"
         >
-          <GradientText gradient="blue-cyan">Credit Risk</GradientText>
+          <GradientText gradient="blue-cyan">Pass Your Next</GradientText>
           <br />
-          <span className="text-white">Command Center.</span>
+          <span className="text-white">Model-Risk Exam.</span>
         </motion.h1>
 
         <motion.p variants={fadeUp} className="text-zinc-400 text-xl md:text-2xl mb-10 max-w-2xl mx-auto leading-relaxed">
-          Decide. Monitor. Explain. Comply.{' '}
-          <span className="text-zinc-300">The single operating layer for every credit decision you make.</span>
+          In weeks, not years.{' '}
+          <span className="text-zinc-300">Customer-owned ML underwriting with automated SR 26-2 / SR 11-7 audit packages from live data.</span>
         </motion.p>
 
         <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-4">
           <button className="px-8 py-3.5 rounded-xl bg-brand-500 hover:bg-brand-400 text-white font-semibold text-sm transition-all shadow-lg shadow-brand-500/20 hover:shadow-brand-400/30">
-            Book a Demo →
+            Get a Sample Audit Package →
           </button>
           <button className="px-8 py-3.5 rounded-xl border border-white/10 hover:border-white/20 text-zinc-300 hover:text-white font-semibold text-sm transition-all">
-            Explore Platform
+            See Live Governance
           </button>
         </motion.div>
 
@@ -69,7 +69,7 @@ export function UserCover() {
           variants={fadeUp}
           className="mt-12 flex items-center justify-center gap-8 text-xs text-zinc-600"
         >
-          {['SOC 2 Type II', 'ECOA / Reg B Aligned', 'SR 11-7 Ready', '< 200ms Decisions'].map((t) => (
+          {['SR 26-2 / SR 11-7 Ready', 'ECOA / Reg B Aligned', 'SHA-256 Hash-Chained'].map((t) => (
             <div key={t} className="flex items-center gap-1.5">
               <CheckCircle size={11} className="text-brand-500" />
               {t}

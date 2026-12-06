@@ -5,13 +5,12 @@ import { motion, useReducedMotion } from "framer-motion";
 import { staggerChildren, fadeInUp, defaultViewport } from "@/lib/animations";
 
 const ITEMS = [
-  "SOC 2 Controls Aligned",
   "256-Bit AES Encryption",
   "FCRA §615 Reason Codes",
   "SR 11-7 Model Governance",
   "Single-Tenant Deployment Option",
   "SHAP Explainability",
-  "Immutable Audit Trail",
+  "Tamper-Evident Audit Export",
 ];
 
 export function ComplianceStrip() {

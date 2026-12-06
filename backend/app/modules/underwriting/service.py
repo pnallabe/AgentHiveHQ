@@ -26,7 +26,15 @@ from app.modules.underwriting.schemas import (
     UnderwritingResponse,
 )
 from app.shared import feature_engineering, rules_engine
+from app.shared.audit_hash import (
+    compute_record_hash,
+    get_latest_record_hash,
+    hash_payload,
+    redact_pii,
+)
+from app.shared.bisg_proxy import estimate_bisg_group
 from app.shared.db_models import AuditLog, DecisionRecord
+from app.modules.tenants.webhooks import dispatch_webhook_event
 from app.shared import loan_portfolio
 
 logger = get_logger(__name__)
@@ -62,6 +70,88 @@ _FCRA_CODES: dict[str, str] = {
     "THIN_FILE_LOW_INCOME":   "AA-07",
     "HIGH_RISK_PROFILE":      "AA-03",
 }
+
+# ── SHAP-factor → adverse-action reason mapping (model path) ──────────────────
+# Each model feature maps to one plain-English principal reason. Features that
+# share a reason (income_log / income_band) are collapsed to a single entry.
+_FACTOR_REASONS: dict[str, tuple[str, str, str]] = {
+    "credit_score_imputed": (
+        "CREDIT_SCORE_FACTOR", "AA-02",
+        "Your credit score was a principal factor lowering your application's score.",
+    ),
+    "income_log": (
+        "INCOME_FACTOR", "AA-01",
+        "Your stated income level was a principal factor lowering your application's score.",
+    ),
+    "income_band": (
+        "INCOME_FACTOR", "AA-01",
+        "Your stated income level was a principal factor lowering your application's score.",
+    ),
+    "employment_length": (
+        "EMPLOYMENT_LENGTH_FACTOR", "AA-05",
+        "Your length of employment was a principal factor lowering your application's score.",
+    ),
+    "housing_encoded": (
+        "HOUSING_STATUS_FACTOR", "AA-06",
+        "Your housing status was a principal factor lowering your application's score.",
+    ),
+    "thin_file_flag": (
+        "LIMITED_CREDIT_HISTORY", "AA-07",
+        "Limited or no credit history was a principal factor lowering your application's score.",
+    ),
+    "income_stability_score": (
+        "INCOME_STABILITY_FACTOR", "AA-08",
+        "Inconsistent cash-flow deposit patterns lowered your application's score.",
+    ),
+    "nsf_count_90d": (
+        "RECENT_NSF_ACTIVITY", "AA-10",
+        "Recent overdraft or non-sufficient-funds activity lowered your application's score.",
+    ),
+    "payment_consistency_ratio": (
+        "PAYMENT_CONSISTENCY_FACTOR", "AA-11",
+        "Irregular recurring payment history lowered your application's score.",
+    ),
+}
+_MAX_REASON_CODES = 4  # Reg B §1002.9(b)(2): up to four principal reasons
+
+
+def _reason_codes_from_shap(shap_values: Dict[str, float]) -> List[ReasonCode]:
+    """Return the principal adverse-action reasons for a model-path decline.
+
+    Takes the features with the most negative SHAP contribution toward approval
+    (most negative first), maps each to its reason, de-duplicates, and caps at
+    four. Falls back to the generic code only if no feature pushed the score
+    down (should not happen for a decline).
+    """
+    negatives = sorted(
+        ((f, v) for f, v in (shap_values or {}).items() if v < -1e-6 and f in _FACTOR_REASONS),
+        key=lambda fv: fv[1],
+    )
+    codes: List[ReasonCode] = []
+    seen: set[str] = set()
+    for feature, _ in negatives:
+        code, fcra, description = _FACTOR_REASONS[feature]
+        if code in seen:
+            continue
+        seen.add(code)
+        codes.append(ReasonCode(code=code, fcra_code=fcra, description=description))
+        if len(codes) == _MAX_REASON_CODES:
+            break
+    if not codes:
+        codes.append(ReasonCode(
+            code="HIGH_RISK_PROFILE",
+            fcra_code=_FCRA_CODES["HIGH_RISK_PROFILE"],
+            description=_REASON_DESCRIPTIONS["HIGH_RISK_PROFILE"],
+        ))
+    return codes
+
+
+def _model_version_label() -> str:
+    """Provenance label persisted with each decision: the artifact content hash."""
+    h = getattr(_model, "artifact_hash", None)
+    if h and h != "mock":
+        return f"sha256:{h[:12]}"
+    return _model.MODEL_VERSION
 
 
 # ── Demo mode response map ────────────────────────────────────────────────────
@@ -252,17 +342,19 @@ class UnderwritingService:
             shap_values = _shap_explainer.explain(features)
 
             if decision in ("reject", "review"):
-                # Attach a generic adverse action code when no specific rule fired.
-                reason_codes = [
-                    ReasonCode(
-                        code="HIGH_RISK_PROFILE",
-                        fcra_code=_FCRA_CODES["HIGH_RISK_PROFILE"],
-                        description=_REASON_DESCRIPTIONS["HIGH_RISK_PROFILE"],
-                    )
-                ]
+                reason_codes = _reason_codes_from_shap(shap_values)
+
+            model_version = _model_version_label()
 
         elapsed_ms = (time.perf_counter() - t_start) * 1_000
         timestamp = datetime.now(tz=timezone.utc).isoformat()
+        bisg_group = estimate_bisg_group(
+            last_name=request.last_name,
+            zip_code=request.zip_code,
+        )
+        event_meta: dict[str, Any] = {"elapsed_ms": round(elapsed_ms, 2)}
+        if bisg_group:
+            event_meta["bisg_proxy_group"] = bisg_group
 
         # ── Persist ───────────────────────────────────────────────────────────
         await self._persist(
@@ -279,9 +371,26 @@ class UnderwritingService:
             model_version=model_version,
             rules_triggered=rules_triggered,
             demo_mode=False,
-            event_metadata={"elapsed_ms": round(elapsed_ms, 2)},
+            event_metadata=event_meta,
             tenant_id=tenant_id,
         )
+
+        # ── Dispatch outbound webhooks (non-blocking) ─────────────────────────
+        if tenant_id:
+            wh_payload = {
+                "decision_id": decision_id,
+                "decision": decision,
+                "risk_segment": risk_segment,
+                "model_version": model_version,
+                "timestamp": timestamp,
+            }
+            await dispatch_webhook_event(
+                db, tenant_id=tenant_id, event_type="decision.created", payload=wh_payload,
+            )
+            if decision == "review":
+                await dispatch_webhook_event(
+                    db, tenant_id=tenant_id, event_type="decision.review", payload=wh_payload,
+                )
 
         # ── Freddie Mac portfolio benchmark (non-blocking) ───────────────────
         portfolio_ctx: dict | None = None
@@ -304,7 +413,7 @@ class UnderwritingService:
             portfolio_context=portfolio_ctx,
             audit=AuditSummary(
                 timestamp=timestamp,
-                model_version=f"sha256:{_model.artifact_hash[:12]}" if hasattr(_model, 'artifact_hash') and _model.artifact_hash and _model.artifact_hash != 'mock' else model_version,
+                model_version=model_version,
                 rules_triggered=rules_triggered,
                 processing_time_ms=round(elapsed_ms, 2),
             ),
@@ -387,12 +496,32 @@ class UnderwritingService:
         event_metadata: dict,
         tenant_id: Optional[str] = None,
     ) -> None:
+        raw_dict = request.model_dump()
+        payload_hash = hash_payload(raw_dict)
+        sanitized_payload = redact_pii(raw_dict)
+        prev_hash = await get_latest_record_hash(db, tenant_id)
+        record_hash = compute_record_hash(
+            prev_hash,
+            {
+                "id": decision_id,
+                "tenant_id": tenant_id,
+                "input_payload_hash": payload_hash,
+                "decision": decision,
+                "model_version": model_version,
+                "rules_triggered": rules_triggered,
+                "demo_mode": demo_mode,
+            },
+        )
+
         record = DecisionRecord(
             id=decision_id,
-            input_payload=request.model_dump(),
+            input_payload=sanitized_payload,
+            input_payload_hash=payload_hash,
+            prev_hash=prev_hash,
+            record_hash=record_hash,
             decision=decision,
             credit_limit=credit_limit,
-            apr=apr,
+            apr=apr_value if False else apr,
             confidence_score=confidence_score,
             risk_segment=risk_segment,
             reason_codes=reason_codes,

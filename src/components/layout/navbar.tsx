@@ -16,7 +16,6 @@ import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { Logo } from "@/components/shared/Logo";
 import { DemoModeToggle } from "@/components/lab/DemoModeToggle";
-import { redirectUserToCrp } from "@/lib/crp-routing";
 
 // ── Nav link definitions ─────────────────────────────────────────────────────
 
@@ -60,17 +59,8 @@ export function Navbar() {
     setMobileOpen(false);
   };
 
-  const handleCrpNavigation = async (nextPath: "/dashboard" | "/reports" | "/settings") => {
-    if (!user) return;
-
-    const redirected = await redirectUserToCrp(user, nextPath);
-    if (!redirected) {
-      toast({
-        title: "Tenant routing unavailable",
-        description: "Your account does not have an active tenant mapping.",
-        variant: "destructive",
-      });
-    }
+  const goTo = (path: string) => {
+    router.push(path);
     setMobileOpen(false);
   };
 
@@ -138,7 +128,7 @@ export function Navbar() {
                     variant="ghost"
                     size="sm"
                     className="hidden text-zinc-400 hover:text-zinc-100 md:inline-flex gap-1.5"
-                    onClick={() => handleCrpNavigation("/reports")}
+                    onClick={() => goTo("/analytics/overview")}
                   >
                     <TrendingUp className="h-3.5 w-3.5" aria-hidden />
                     Analytics
@@ -146,7 +136,7 @@ export function Navbar() {
                   <Button
                     size="sm"
                     className="hidden bg-brand-500 hover:bg-brand-600 text-white md:inline-flex"
-                    onClick={() => handleCrpNavigation("/dashboard")}
+                    onClick={() => goTo("/tenant-portal")}
                   >
                     Tenant Portal
                   </Button>
@@ -211,7 +201,7 @@ export function Navbar() {
                   {user && (
                     <button
                       type="button"
-                      onClick={() => handleCrpNavigation("/reports")}
+                      onClick={() => goTo("/analytics/overview")}
                       className={cn(
                         "rounded-lg px-3 py-2.5 text-base transition-colors flex items-center gap-2",
                         isActive("/analytics")

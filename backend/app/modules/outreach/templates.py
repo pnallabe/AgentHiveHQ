@@ -10,7 +10,7 @@ Voice rules (per docs/PMF_ANALYSIS_AND_REBRANDING.md):
 
 Personalisation tokens (rendered by sequencer.render_template):
   {{first_name}} {{company}} {{title}} {{sender_name}} {{sender_email}}
-  {{booking_url}} {{unsubscribe_url}} {{pixel_url}}
+  {{booking_url}} {{unsubscribe_url}} {{pixel_url}} {{postal_address}}
 """
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ _FOOTER = """
 --
 {{sender_name}}, AgentHive
 Audit-ready AI lending · agenthivehq.com
+{{postal_address}}
 
 Don't want these emails? One click and you're out: {{unsubscribe_url}}"""
 

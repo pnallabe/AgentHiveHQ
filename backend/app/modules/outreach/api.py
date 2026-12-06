@@ -20,7 +20,10 @@ Public endpoints (no auth — linked from outbound email):
 from __future__ import annotations
 
 import csv
+import hmac
+import html
 import io
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -70,7 +73,7 @@ _PIXEL = bytes.fromhex(
 async def require_outreach_admin(x_outreach_admin_key: str = Header(default="")) -> None:
     if not settings.OUTREACH_ADMIN_KEY:
         raise HTTPException(status_code=503, detail="Outreach admin API not configured")
-    if x_outreach_admin_key != settings.OUTREACH_ADMIN_KEY:
+    if not hmac.compare_digest(x_outreach_admin_key.encode(), settings.OUTREACH_ADMIN_KEY.encode()):
         raise HTTPException(status_code=401, detail="Invalid outreach admin key")
 
 
@@ -305,7 +308,7 @@ async def unsubscribe_get(token: str, db: AsyncSession = Depends(get_db)) -> HTM
     email = await _do_unsubscribe(db, token)
     if email is None:
         raise HTTPException(status_code=400, detail="Invalid unsubscribe link")
-    return HTMLResponse(_UNSUBSCRIBED_HTML.replace("{email}", email))
+    return HTMLResponse(_UNSUBSCRIBED_HTML.replace("{email}", html.escape(email)))
 
 
 @router.post("/u/{token}")
@@ -335,6 +338,9 @@ async def track_click(
     if msg is not None and msg.clicked_at is None:
         msg.clicked_at = datetime.now(tz=timezone.utc)
         await db.commit()
-    if not to.startswith(("https://", "http://")):
+    # Open-redirect guard: only https links to allowlisted hosts (our own domain).
+    parts = urlsplit(to)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or host not in settings.outreach_allowed_redirect_hosts:
         raise HTTPException(status_code=400, detail="Invalid redirect target")
     return RedirectResponse(url=to, status_code=302)

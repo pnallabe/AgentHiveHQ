@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { authFetch as fetch } from "@/lib/auth-fetch";
 import {
   BarChart,
   Bar,

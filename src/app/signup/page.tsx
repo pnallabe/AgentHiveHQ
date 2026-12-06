@@ -49,11 +49,11 @@ function BrandPanel() {
       </div>
 
       <div className="space-y-1">
-        <p className="font-mono text-xs text-zinc-600">Trusted by lending teams at scale</p>
+        <p className="font-mono text-xs text-zinc-600">Built for exam-ready lending decisions</p>
         <div className="flex gap-6 font-mono text-xs text-zinc-500">
-          <span>$2.4B+ evaluated</span>
-          <span>99.98% uptime</span>
-          <span>SOC 2 ready</span>
+          <span>Reason codes</span>
+          <span>Audit trail</span>
+          <span>SR 11-7 exam package</span>
         </div>
       </div>
     </div>

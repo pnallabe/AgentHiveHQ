@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { authFetch as fetch } from "@/lib/auth-fetch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Card,
@@ -133,7 +134,7 @@ const SR117_STAGE_ORDER = [
   "sunset",
 ];
 
-const API_BASE = "/api/analytics/mrm";
+const API_BASE = `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/analytics/mrm`;
 
 // ---------------------------------------------------------------------------
 // Helpers

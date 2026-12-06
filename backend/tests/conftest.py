@@ -1,6 +1,13 @@
 """Shared test fixtures for AgentHive backend test suite."""
 from __future__ import annotations
 
+import os
+
+# Hermetic test environment: must be set BEFORE the app is imported, so the suite
+# behaves identically with or without a local backend/.env (e.g. in CI).
+os.environ["APP_ENV"] = "development"
+os.environ.setdefault("ANALYTICS_SKIP_AUTH", "true")
+
 import asyncio
 from typing import AsyncGenerator
 
@@ -10,6 +17,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.database import Base, get_db
+from app.core.rate_limit import reset_all_limiters
 from app.main import app
 from app.shared import db_models  # noqa: F401 — registers ORM models
 
@@ -35,6 +43,14 @@ async def create_test_tables():
     yield
     async with _test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Public-route limiters are per-process; isolate tests from each other."""
+    reset_all_limiters()
+    yield
+    reset_all_limiters()
 
 
 @pytest_asyncio.fixture

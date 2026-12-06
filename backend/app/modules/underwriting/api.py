@@ -29,10 +29,13 @@ from app.core.dependencies import (
     require_tenant_or_api_key,
 )
 from app.core.logging import get_logger
+from app.core.rate_limit import rate_limit
 from app.database import get_db
 from app.modules.underwriting.batch import run_batch
 from app.modules.underwriting.schemas import (
     BatchDecisionResponse,
+    DecisionOverrideRequest,
+    DecisionOverrideResponse,
     DecisionSummary,
     PaginatedDecisions,
     ProblemDetail,
@@ -40,12 +43,14 @@ from app.modules.underwriting.schemas import (
     UnderwritingResponse,
 )
 from app.modules.underwriting.service import UnderwritingService
-from app.shared.db_models import DecisionRecord
+from app.shared.db_models import AuditLog, DecisionOverride, DecisionRecord
 
 logger = get_logger(__name__)
 router = APIRouter()
 
 _service = UnderwritingService()
+# Public demo endpoint writes a DB row per call - cap per client IP.
+_demo_limit = rate_limit(60, 60, "demo-decision")
 
 
 # ── POST /decision ────────────────────────────────────────────────────────────
@@ -180,6 +185,7 @@ async def create_demo_decision(
     request: Request,
     payload: UnderwritingRequest,
     db: AsyncSession = Depends(get_db),
+    _rl: None = Depends(_demo_limit),
 ) -> UnderwritingResponse:
     # Force demo mode regardless of what the caller sent — this endpoint must
     # never run live inference.
@@ -270,3 +276,82 @@ async def get_history(
     pages = math.ceil(total / page_size) if total > 0 else 1
 
     return PaginatedDecisions(items=items, total=total, page=page, pages=pages)
+
+
+# ── POST /decisions/{decision_id}/override ────────────────────────────────────
+
+@router.post(
+    "/decisions/{decision_id}/override",
+    response_model=DecisionOverrideResponse,
+    status_code=201,
+    summary="Record a human-in-the-loop underwriting override",
+    description=(
+        "Appends an immutable DecisionOverride and AuditLog entry for a prior decision "
+        "(e.g. resolving a manual 'review' outcome) without mutating the original DecisionRecord."
+    ),
+)
+async def override_decision(
+    decision_id: str,
+    payload: DecisionOverrideRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(require_firebase_user),
+    tenant: Optional[TenantContext] = Depends(optional_tenant),
+) -> DecisionOverrideResponse | JSONResponse:
+    tenant_id = tenant.tenant_id if tenant is not None else None
+    stmt = select(DecisionRecord).where(DecisionRecord.id == decision_id)
+    if tenant_id is not None:
+        stmt = stmt.where(DecisionRecord.tenant_id == tenant_id)
+    else:
+        stmt = stmt.where(DecisionRecord.tenant_id.is_(None))
+    rec = (await db.execute(stmt)).scalar_one_or_none()
+    if rec is None:
+        return JSONResponse(
+            status_code=404,
+            content=ProblemDetail(
+                type="https://agenthive.ai/errors/not-found",
+                title="Decision Not Found",
+                status=404,
+                detail=f"Decision '{decision_id}' not found for this tenant.",
+                instance=str(request.url.path),
+            ).model_dump(),
+        )
+
+    actor_uid = (tenant.user_uid if tenant else None) or user.get("uid", "system")
+    actor_email = (tenant.email if tenant else None) or user.get("email")
+    actor = actor_email or actor_uid
+    override = DecisionOverride(
+        decision_id=rec.id,
+        tenant_id=tenant_id,
+        actor_uid=actor_uid,
+        actor_email=actor_email,
+        original_decision=rec.decision,
+        override_decision=payload.override_decision,
+        reason_code=payload.reason_code.strip(),
+        rationale=payload.rationale.strip(),
+    )
+    db.add(override)
+    await db.flush()
+
+    db.add(AuditLog(
+        decision_id=rec.id,
+        tenant_id=tenant_id,
+        event_type="human_override",
+        actor=actor,
+        metadata_={
+            "override_id": override.id,
+            "original_decision": rec.decision,
+            "override_decision": payload.override_decision,
+            "reason_code": override.reason_code,
+        },
+    ))
+
+    return DecisionOverrideResponse(
+        override_id=override.id,
+        decision_id=rec.id,
+        original_decision=rec.decision,
+        override_decision=payload.override_decision,
+        reason_code=override.reason_code,
+        actor=actor,
+        created_at=override.created_at.isoformat(),
+    )

@@ -5,8 +5,12 @@ No production secrets are ever hard-coded here.
 """
 from __future__ import annotations
 
-from pydantic import AnyHttpUrl, Field, field_validator
+import os
+
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_DEFAULT_SECRET = "dev-only-insecure-secret"
 
 
 class Settings(BaseSettings):
@@ -117,10 +121,14 @@ class Settings(BaseSettings):
             "§5(a)(5)). Live sending is refused while this is blank."
         ),
     )
+    OUTREACH_ALLOWED_REDIRECT_HOSTS: str = Field(
+        default="agenthivehq.com,www.agenthivehq.com",
+        description="Comma-separated hosts the click-tracking redirect may send users to",
+    )
 
     # ── Security ─────────────────────────────────────────────────────────────
     SECRET_KEY: str = Field(
-        default="dev-only-insecure-secret",
+        default=_INSECURE_DEFAULT_SECRET,
         description="Random secret for signing tokens (e.g. outreach unsubscribe links). Generate: python -c \"import secrets; print(secrets.token_hex(32))\"",
     )
 
@@ -140,6 +148,26 @@ class Settings(BaseSettings):
         if v not in allowed:
             raise ValueError(f"APP_LOG_LEVEL must be one of {allowed}")
         return v
+
+    @model_validator(mode="after")
+    def enforce_production_safety(self) -> "Settings":
+        """Refuse to boot a production process with unsafe dev defaults."""
+        if self.APP_ENV != "production":
+            return self
+        problems: list[str] = []
+        if self.SECRET_KEY == _INSECURE_DEFAULT_SECRET:
+            problems.append("SECRET_KEY must be set to a random secret value")
+        if os.environ.get("ANALYTICS_SKIP_AUTH", "false").lower() == "true":
+            problems.append("ANALYTICS_SKIP_AUTH must never be enabled in production")
+        if self.is_sqlite:
+            problems.append("DATABASE_URL must point at a persistent Postgres database, not SQLite")
+        if problems:
+            raise ValueError("Unsafe production configuration: " + "; ".join(problems))
+        return self
+
+    @property
+    def outreach_allowed_redirect_hosts(self) -> set[str]:
+        return {h.strip().lower() for h in self.OUTREACH_ALLOWED_REDIRECT_HOSTS.split(",") if h.strip()}
 
     @property
     def allowed_origins_list(self) -> list[str]:

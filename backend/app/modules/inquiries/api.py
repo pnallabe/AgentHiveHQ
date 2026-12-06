@@ -13,12 +13,16 @@ Auth:
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
+from app.core.rate_limit import rate_limit
 from app.database import get_db
 from app.modules.inquiries.notifications import notify_new_inquiry
 from app.modules.inquiries.sample_package import send_sample_package
@@ -32,6 +36,12 @@ from app.shared.db_models import TenantInquiry
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+# Abuse controls for unauthenticated lead capture (per client IP, per process).
+_inquiry_limit = rate_limit(10, 3600, "tenant-inquiries")
+_sample_limit = rate_limit(5, 3600, "sample-audit-package")
+_SAMPLE_REFERRAL = "audit-package-download"
+_SAMPLE_DEDUPE_HOURS = 24
 
 
 @router.post(
@@ -48,6 +58,7 @@ async def create_tenant_inquiry(
     request: Request,
     payload: TenantInquiryRequest,
     db: AsyncSession = Depends(get_db),
+    _rl: None = Depends(_inquiry_limit),
 ) -> TenantInquiryResponse | JSONResponse:
     try:
         inquiry = TenantInquiry(
@@ -112,17 +123,37 @@ async def sample_audit_package(
     request: Request,
     payload: SamplePackageRequest,
     db: AsyncSession = Depends(get_db),
+    _rl: None = Depends(_sample_limit),
 ) -> TenantInquiryResponse | JSONResponse:
     try:
+        email = str(payload.email).strip().lower()
+
+        # Anti-abuse: this endpoint emails an arbitrary address, so never send to
+        # the same address more than once per window (blocks mail-bombing a victim
+        # through our sender reputation). Respond identically so the endpoint
+        # doesn't reveal whether an address was already used.
+        cutoff = datetime.now(tz=timezone.utc) - timedelta(hours=_SAMPLE_DEDUPE_HOURS)
+        recent = (await db.execute(
+            select(TenantInquiry.id).where(
+                TenantInquiry.email == email,
+                TenantInquiry.referral == _SAMPLE_REFERRAL,
+                TenantInquiry.created_at >= cutoff,
+            ).limit(1)
+        )).scalar_one_or_none()
+        if recent is not None:
+            return TenantInquiryResponse(
+                id=recent, detail="Request received — check your inbox for the sample.",
+            )
+
         # Persist as a lead in the same pipeline as demo requests.
         inquiry = TenantInquiry(
             name=payload.name.strip(),
-            email=str(payload.email).strip().lower(),
+            email=email,
             company=payload.company.strip(),
             title=None,
             use_case="Requested the sample SR 11-7 audit package (gated download).",
             volume=None,
-            referral="audit-package-download",
+            referral=_SAMPLE_REFERRAL,
         )
         db.add(inquiry)
         await db.flush()

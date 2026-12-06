@@ -1,0 +1,24 @@
+# Keep secrets, local state, and dev/test artefacts out of the production image.
+.env
+.env.*
+!.env.example
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.db
+*.db-journal
+*.sqlite3
+tests
+pytest.ini
+docker-compose.yml
+Dockerfile
+.dockerignore
+.git
+.gitignore
+# Large local-only datasets (training/demo generation inputs)
+data/demo_client_100k.csv
+data/synthetic_train.csv

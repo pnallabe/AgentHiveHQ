@@ -28,13 +28,18 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import require_firebase_user
+from app.core.dependencies import (
+    TenantContext,
+    optional_tenant,
+    require_executive_role,
+    require_firebase_user,
+)
 from app.core.logging import get_logger
 from app.database import get_db
 from app.shared.db_models import AuditLog, DecisionRecord
@@ -92,6 +97,7 @@ async def _write_audit_record(
     response: NormalisedResponse,
     audit_payload: dict[str, Any],
     demo_mode: bool,
+    tenant_id: Optional[str] = None,
 ) -> None:
     """Persist a DecisionRecord + AuditLog for every proxied call."""
     record = DecisionRecord(
@@ -108,6 +114,7 @@ async def _write_audit_record(
         model_version=response.audit.model_version,
         rules_triggered=[],
         demo_mode=demo_mode,
+        tenant_id=tenant_id,
     )
     db.add(record)
 
@@ -116,6 +123,7 @@ async def _write_audit_record(
         decision_id=decision_id,
         event_type="external_invoke",
         actor=f"integration:{product_id}",
+        tenant_id=tenant_id,
         metadata_={
             "product_id": product_id,
             "latency_ms": audit_payload.get("latency_ms"),
@@ -214,6 +222,7 @@ async def invoke_integration(
     payload: InvokeRequest,
     db: AsyncSession = Depends(get_db),
     _user: dict = Depends(require_firebase_user),
+    tenant: Optional[TenantContext] = Depends(optional_tenant),
 ) -> NormalisedResponse | JSONResponse:
     manifest = reg.get_manifest(product_id)
     if not manifest:
@@ -257,6 +266,7 @@ async def invoke_integration(
             response=normalised,
             audit_payload=audit_payload,
             demo_mode=payload.demo_mode,
+            tenant_id=tenant.tenant_id if tenant else None,
         )
     except Exception as exc:
         # Audit write failure must not break the API response.
@@ -285,6 +295,7 @@ async def invoke_integration(
 async def register_integration(
     request: Request,
     body: RegisterProductRequest,
+    _admin: dict = Depends(require_executive_role),
 ) -> ProductSummary | JSONResponse:
     manifest = body.manifest
 
@@ -325,6 +336,7 @@ async def deregister_integration(
     request: Request,
     product_id: str,
     delete_file: bool = Query(default=True, description="Also delete the YAML manifest from disk"),
+    _admin: dict = Depends(require_executive_role),
 ) -> DeregisterResponse | JSONResponse:
     removed = reg.deregister_product(product_id, delete_file=delete_file)
     if not removed:

@@ -27,18 +27,19 @@ from typing import Any, Optional
 
 import joblib
 import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from app.shared.feature_engineering import FEATURES, transform
+from app.shared.feature_engineering import FEATURES, MONOTONIC_CONSTRAINTS, transform
 
 logger = logging.getLogger(__name__)
 
 # ── Constants ──────────────────────────────────────────────────────────────────
-MODEL_VERSION = "1.0.0"
+MODEL_VERSION = "2.0.0"
 _THRESHOLD = 0.50
 _BACKGROUND_ROWS = 200      # rows stored alongside artifact for SHAP
 
@@ -74,10 +75,14 @@ class UnderwritingModel:
         self._pipeline = pipeline
         self._background_data = background_data   # shape (N, len(FEATURES))
         self._artifact_hash = artifact_hash
-        clf: LogisticRegression = self._pipeline.named_steps["clf"]
-        scaler: StandardScaler = self._pipeline.named_steps["scaler"]
-        self._coef = clf.coef_[0] / scaler.scale_
-        self._intercept = float(clf.intercept_[0])
+        clf = self._pipeline.named_steps["clf"]
+        if hasattr(clf, "coef_"):
+            scaler: StandardScaler = self._pipeline.named_steps["scaler"]
+            self._coef = clf.coef_[0] / scaler.scale_
+            self._intercept = float(clf.intercept_[0])
+        else:
+            self._coef = None
+            self._intercept = None
 
     # ── Predict ───────────────────────────────────────────────────────────────
 
@@ -212,7 +217,13 @@ class UnderwritingModel:
 
         pipeline = Pipeline([
             ("scaler", StandardScaler()),
-            ("clf",    LogisticRegression(C=1.0, max_iter=1_000, random_state=42)),
+            ("clf",    HistGradientBoostingClassifier(
+                monotonic_cst=MONOTONIC_CONSTRAINTS,
+                max_iter=120,
+                max_depth=4,
+                learning_rate=0.08,
+                random_state=42,
+            )),
         ])
         pipeline.fit(X_train, y_train)
 
@@ -245,10 +256,8 @@ class UnderwritingModel:
         instance._pipeline = pipeline
         instance._background_data = background_data
         instance._artifact_hash = ""
-        clf: LogisticRegression = pipeline.named_steps["clf"]
-        scaler: StandardScaler = pipeline.named_steps["scaler"]
-        instance._coef = clf.coef_[0] / scaler.scale_
-        instance._intercept = float(clf.intercept_[0])
+        instance._coef = None
+        instance._intercept = None
         return instance
 
     # ── Private helpers ───────────────────────────────────────────────────────
@@ -337,6 +346,8 @@ def load_or_mock(artifact_path: str = "models/underwriting_v1.pkl") -> "Underwri
 
     Called ONCE at application startup.
     """
+    from app.core.config import settings  # noqa: PLC0415 — avoid import cycles at module load
+
     path = Path(artifact_path)
     if not path.is_absolute():
         base = Path(__file__).parent.parent.parent.parent  # backend/
@@ -348,8 +359,13 @@ def load_or_mock(artifact_path: str = "models/underwriting_v1.pkl") -> "Underwri
             logger.info("Loaded trained model", extra={"sha256": model.artifact_hash[:12]})
             return model
         except Exception as exc:
+            if settings.APP_ENV == "production":
+                # Fail closed: never serve real decisions from a stand-in model.
+                raise RuntimeError(f"Model artifact failed integrity/load check: {exc}") from exc
             logger.error(f"Model load failed: {exc} — falling back to mock")
 
+    if settings.APP_ENV == "production":
+        raise RuntimeError(f"Model artifact not found at {path}; refusing to start with mock model")
     logger.warning("No model artifact found — using MockUnderwritingModel")
     return MockUnderwritingModel()
 

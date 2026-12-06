@@ -66,7 +66,24 @@ class DecisionRecord(Base):
     input_payload: Mapped[dict] = mapped_column(
         JSON,
         nullable=False,
-        comment="Raw request payload as submitted — never mutated post-write",
+        comment="PII-redacted request payload — never mutated post-write",
+    )
+    input_payload_hash: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+        comment="SHA-256 hex digest of the canonical raw request payload",
+    )
+    prev_hash: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        comment="record_hash of the preceding DecisionRecord in this tenant chain (64*'0' for genesis)",
+    )
+    record_hash: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+        comment="SHA-256(prev_hash || canonical_decision_record) for DB-level tamper evidence",
     )
 
     # ── Decision output ────────────────────────────────────────────────────
@@ -924,3 +941,81 @@ class AgentAction(Base):
 
     def __repr__(self) -> str:
         return f"<AgentAction id={self.id} agent={self.agent} type={self.action_type} status={self.status}>"
+
+
+class DecisionOverride(Base):
+    """Append-only human-in-the-loop override for a DecisionRecord (e.g. review -> approve/reject)."""
+
+    __tablename__ = "decision_overrides"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False, index=True,
+    )
+    decision_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("decisions.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    tenant_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
+    actor_uid: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_email: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    original_decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    override_decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<DecisionOverride decision={self.decision_id} {self.original_decision}->{self.override_decision}>"
+
+
+class ModelRegistryEntry(Base):
+    """Native model inventory & version tracking for SR 26-2 / SR 11-7."""
+
+    __tablename__ = "model_registry"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False, index=True,
+    )
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    artifact_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    framework: Mapped[str] = mapped_column(String(64), nullable=False, default="scikit-learn")
+    auc_roc: Mapped[Optional[float]] = mapped_column(Numeric(5, 4), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", index=True,
+        comment="active | staged | retired",
+    )
+    deployed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False,
+    )
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<ModelRegistryEntry {self.model_name} v={self.model_version} status={self.status}>"
+
+
+class TenantWebhook(Base):
+    """Outbound webhook subscription for decision.created, decision.review, and bias.alert."""
+
+    __tablename__ = "tenant_webhooks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False,
+    )
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    url: Mapped[str] = mapped_column(String(512), nullable=False)
+    secret: Mapped[str] = mapped_column(String(128), nullable=False)
+    events: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=lambda: ["decision.created", "decision.review", "bias.alert"],
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_delivery_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status_code: Mapped[Optional[int]] = mapped_column(nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<TenantWebhook id={self.id} tenant={self.tenant_id} active={self.is_active}>"

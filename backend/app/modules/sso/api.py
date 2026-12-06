@@ -247,11 +247,62 @@ async def scim_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> 
     if not _configured():
         return _not_configured(request)
 
-    # TODO: verify the WorkOS webhook signature (WORKOS_WEBHOOK_SECRET) before
-    # processing, then handle directory events:
-    #   dsync.user.created  → create TenantMembership (role from IdP group mapping)
-    #   dsync.user.deleted  → revoke TenantMembership
-    payload = await request.json()
+    import hashlib  # noqa: PLC0415
+    import hmac  # noqa: PLC0415
+    import json  # noqa: PLC0415
+    from sqlalchemy import select  # noqa: PLC0415
+    from app.shared.db_models import Tenant, TenantMembership  # noqa: PLC0415
+
+    raw_body = await request.body()
+    webhook_secret = os.environ.get("WORKOS_WEBHOOK_SECRET", "")
+    if webhook_secret:
+        sig_header = request.headers.get("WorkOS-Signature", "")
+        parts = dict(p.split("=", 1) for p in sig_header.split(",") if "=" in p)
+        ts, v1 = parts.get("t", ""), parts.get("v1", "")
+        expected = hmac.new(
+            webhook_secret.encode("utf-8"),
+            f"{ts}.{raw_body.decode('utf-8')}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not ts or not hmac.compare_digest(expected, v1):
+            return JSONResponse(status_code=401, content={"detail": "Invalid WorkOS signature"})
+
+    payload = json.loads(raw_body.decode("utf-8") or "{}")
     event = payload.get("event", "unknown")
-    logger.info("SCIM webhook received", extra={"event": event})
+    data = payload.get("data", {})
+    email = (data.get("emails") or [{}])[0].get("value") or data.get("email")
+    user_uid = data.get("idp_id") or data.get("id") or email
+
+    if event == "dsync.user.created" and email and "@" in email:
+        domain = email.split("@", 1)[1].lower()
+        slug = domain.split(".")[0]
+        tenant_row = (
+            await db.execute(select(Tenant).where(Tenant.slug == slug))
+        ).scalar_one_or_none()
+        if tenant_row is not None:
+            existing = (
+                await db.execute(
+                    select(TenantMembership).where(
+                        TenantMembership.tenant_id == tenant_row.id,
+                        TenantMembership.email == email.lower(),
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                db.add(TenantMembership(
+                    tenant_id=tenant_row.id,
+                    user_uid=str(user_uid),
+                    email=email.lower(),
+                    role="underwriter",
+                ))
+    elif event == "dsync.user.deleted" and email:
+        rows = (
+            await db.execute(
+                select(TenantMembership).where(TenantMembership.email == email.lower())
+            )
+        ).scalars().all()
+        for row in rows:
+            await db.delete(row)
+
+    logger.info("SCIM webhook processed", extra={"event": event})
     return {"received": True, "event": event}

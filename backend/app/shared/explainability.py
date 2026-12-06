@@ -63,11 +63,18 @@ class SHAPExplainer:
         bg_scaled = scaler.transform(bg_raw)         # (N, n_features)
 
         t0 = time.perf_counter()
-        explainer = shap.LinearExplainer(
-            clf,
-            masker=bg_scaled,
-            feature_names=FEATURES,
-        )
+        if hasattr(clf, "coef_"):
+            explainer = shap.LinearExplainer(
+                clf,
+                masker=bg_scaled,
+                feature_names=FEATURES,
+            )
+        else:
+            explainer = shap.TreeExplainer(
+                clf,
+                data=bg_scaled,
+                feature_names=FEATURES,
+            )
         elapsed = (time.perf_counter() - t0) * 1_000
         logger.info(
             "SHAPExplainer initialised",
@@ -93,7 +100,10 @@ class SHAPExplainer:
         row = np.array([[float(features.get(f, 0.0)) for f in FEATURES]])
         row_scaled = self._scaler.transform(row)
 
-        shap_values = self._explainer.shap_values(row_scaled)
+        if isinstance(self._explainer, shap.TreeExplainer):
+            shap_values = self._explainer.shap_values(row_scaled, check_additivity=False)
+        else:
+            shap_values = self._explainer.shap_values(row_scaled)
         # shap_values shape: (1, n_features) for linear models
         if isinstance(shap_values, list):
             # Binary classification returns list of two arrays; take class-1.

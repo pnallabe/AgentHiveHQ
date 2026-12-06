@@ -40,6 +40,7 @@ from app.shared.db_models import (
     Tenant,
     TenantApiKey,
     TenantMembership,
+    TenantWebhook,
 )
 
 logger = get_logger(__name__)
@@ -562,3 +563,93 @@ async def revoke_api_key(
         extra={"tenant": tenant.slug, "key_id": key_id, "by": tenant.user_uid},
     )
     return {"revoked": True, "key_id": key_id}
+
+
+# ── Webhooks ──────────────────────────────────────────────────────────────────
+
+class CreateWebhookRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=512)
+    events: list[str] = Field(
+        default_factory=lambda: ["decision.created", "decision.review", "bias.alert"]
+    )
+
+
+@router.get(
+    "/tenants/me/webhooks",
+    summary="List registered tenant webhooks",
+)
+async def list_webhooks(
+    tenant: TenantContext = Depends(require_tenant),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = (
+        await db.execute(
+            select(TenantWebhook)
+            .where(TenantWebhook.tenant_id == tenant.tenant_id)
+            .order_by(TenantWebhook.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": w.id,
+            "url": w.url,
+            "events": w.events,
+            "is_active": w.is_active,
+            "last_delivery_at": w.last_delivery_at.isoformat() if w.last_delivery_at else None,
+            "last_status_code": w.last_status_code,
+        }
+        for w in rows
+    ]
+
+
+@router.post(
+    "/tenants/me/webhooks",
+    status_code=201,
+    summary="Register an outbound webhook endpoint (admin only)",
+)
+async def create_webhook(
+    payload: CreateWebhookRequest,
+    tenant: TenantContext = Depends(require_tenant_role("admin")),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    import secrets  # noqa: PLC0415
+
+    secret = f"whsec_{secrets.token_hex(24)}"
+    hook = TenantWebhook(
+        tenant_id=tenant.tenant_id,
+        url=payload.url.strip(),
+        secret=secret,
+        events=payload.events,
+    )
+    db.add(hook)
+    await db.flush()
+    return {
+        "id": hook.id,
+        "url": hook.url,
+        "events": hook.events,
+        "secret": secret,
+        "notice": "Store this signing secret securely — it is shown only once.",
+    }
+
+
+@router.delete(
+    "/tenants/me/webhooks/{webhook_id}",
+    summary="Delete a tenant webhook (admin only)",
+)
+async def delete_webhook(
+    webhook_id: str,
+    tenant: TenantContext = Depends(require_tenant_role("admin")),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    row = (
+        await db.execute(
+            select(TenantWebhook).where(
+                TenantWebhook.id == webhook_id,
+                TenantWebhook.tenant_id == tenant.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return JSONResponse(status_code=404, content={"detail": "Webhook not found"})
+    await db.delete(row)
+    return {"deleted": True, "webhook_id": webhook_id}

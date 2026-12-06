@@ -27,6 +27,8 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  Download,
+  FileCheck2,
   Percent,
   RefreshCw,
 } from "lucide-react";
@@ -201,6 +203,53 @@ function OverviewTab({
 }) {
   const fmtMoney = (v: number) => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
   const fmtPct   = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const [exporting, setExporting] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [readiness, setReadiness] = useState<{
+    score: number;
+    framework: string;
+    checks: { control: string; passed: boolean; weight: number }[];
+  } | null>(null);
+
+  useEffect(() => {
+    apiClient.governance.readiness().then(setReadiness).catch(() => {});
+  }, [data]);
+
+  const downloadJson = (filename: string, payload: unknown) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExamPackage = async () => {
+    setExporting("exam");
+    setExportError(null);
+    try {
+      const pkg = await apiClient.governance.examPackage();
+      downloadJson(`agenthive-exam-package-${new Date().toISOString().slice(0, 10)}.json`, pkg);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : "Failed to generate exam package");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleAuditExport = async () => {
+    setExporting("audit");
+    setExportError(null);
+    try {
+      const exp = await apiClient.governance.auditExport();
+      downloadJson(`agenthive-audit-export-${new Date().toISOString().slice(0, 10)}.json`, exp);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : "Failed to export audit trail");
+    } finally {
+      setExporting(null);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -216,17 +265,70 @@ function OverviewTab({
             ))}
           </SelectContent>
         </Select>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onRefresh}
-          disabled={loading}
-          className="h-8 gap-1.5 px-2 text-xs text-zinc-500 hover:text-zinc-200"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleAuditExport}
+            disabled={exporting !== null}
+            className="h-8 gap-1.5 border-surface-border bg-surface-overlay text-xs text-zinc-200 hover:bg-surface-raised"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {exporting === "audit" ? "Exporting…" : "Export Audit Trail"}
+          </Button>
+          <Button
+            size="sm"
+            onClick={handleExamPackage}
+            disabled={exporting !== null}
+            className="h-8 gap-1.5 bg-brand-600 text-xs text-white hover:bg-brand-500"
+          >
+            <FileCheck2 className="h-3.5 w-3.5" />
+            {exporting === "exam" ? "Generating…" : "One-Click Exam Package"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onRefresh}
+            disabled={loading}
+            className="h-8 gap-1.5 px-2 text-xs text-zinc-500 hover:text-zinc-200"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
+      {exportError && (
+        <p className="text-xs text-amber-400">{exportError}</p>
+      )}
+      {readiness && (
+        <Card className="border-brand-700/40 bg-surface-raised">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 py-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-brand-400">
+                Exam-Readiness Score ({readiness.framework})
+              </p>
+              <p className="text-xl font-bold tabular-nums text-zinc-100">
+                {readiness.score} / 100
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              {readiness.checks.map((c) => (
+                <span
+                  key={c.control}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] ${
+                    c.passed
+                      ? "border-emerald-700/50 bg-emerald-950/40 text-emerald-300"
+                      : "border-amber-700/50 bg-amber-950/40 text-amber-300"
+                  }`}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  {c.control}
+                </span>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

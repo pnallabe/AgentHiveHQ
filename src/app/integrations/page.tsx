@@ -22,12 +22,13 @@ export const metadata: Metadata = {
 // ── Integration tiers ────────────────────────────────────────────────────────
 
 const LOS_READY = [
-  { name: "MeridianLink", note: "Consumer + mortgage LOS" },
-  { name: "Origence", note: "Credit-union lending platform" },
-  { name: "Temenos", note: "Core banking + LOS" },
+  { name: "MeridianLink", note: "Consumer + mortgage LOS — REST adapter live" },
+  { name: "REST API + HMAC Webhooks", note: "decision.created, decision.review, bias.alert" },
 ];
 
 const LOS_ROADMAP = [
+  { name: "Origence", note: "Early Access — Credit-union lending platform" },
+  { name: "Temenos", note: "Early Access — Core banking + LOS" },
   { name: "Symitar", note: "Jack Henry core (Episys)" },
   { name: "Fiserv", note: "Core + account processing" },
   { name: "Corelation", note: "Keystone core" },
